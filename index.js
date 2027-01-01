@@ -693,14 +693,6 @@ function renderInfoPhotos(ev) {
   wrap.className = shown.length <= 2 ? "info-photos-row" : "info-carousel";
   shown.forEach((p) => appendPhoto(wrap, p));
   box.appendChild(wrap);
-  if (photos.length > 1) {
-    const view = document.createElement("button");
-    view.className = "view-badge";
-    view.textContent =
-      lang === "ru" ? "Увеличить фото из ленты" : "Enlarge timeline photo";
-    view.onclick = () => openLightbox(imgUrl(photos[0]),ev.thumbnail && imgUrl(ev.thumbnail));
-    box.append(view);
-  }
 }
 function renderInfoGallery(ev) {
   const box = $("info-gallery-container"),
