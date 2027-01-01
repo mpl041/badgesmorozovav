@@ -4,6 +4,8 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Конференции и мероприятия</title>
+    <link rel="preload" href="./events.json" as="fetch" crossorigin="anonymous">
+    <link rel="preload" href="./map/overview.webp" as="image">
     <link rel="stylesheet" href="./vendor/leaflet.css" />
     <style>
       * {
@@ -498,6 +500,10 @@
         isolation: isolate;
         background: #a9d8f4;
       }
+      #map-poster { position:absolute; width:100%;height:100%;inset:0;object-fit:cover;object-position:50% 38%;pointer-events:none; }
+      .badge-item img:not([src]) {visibility:hidden}
+      #timeline-scroll .load-message {align-self:center;margin:auto;color:#475569;font-size:14px}
+      #debug-banner button {margin:6px 0 0 12px;cursor:pointer}
       #map .city {
         pointer-events: none;
         white-space: nowrap;
@@ -678,9 +684,9 @@
     <main id="badges-app">
       <div class="page-grid">
         <div class="left-col">
-          <div id="timeline-wrap"><div id="timeline-scroll"></div></div>
+          <div id="timeline-wrap"><div id="timeline-scroll"><span class="load-message">Загрузка бейджиков…</span></div></div>
           <div id="tag-filter-bar"></div>
-          <div id="map"><div class="map-message">Загрузка карты…</div></div>
+          <div id="map"><img id="map-poster" src="./map/overview.webp" alt="Карта мира" fetchpriority="high"></div>
           <label id="pending-option" hidden
             ><input type="checkbox" id="pending-toggle" />
             <span id="pending-label"></span
@@ -718,8 +724,6 @@
       ><img id="lightbox-img" alt="Увеличенная фотография" />
     </div>
 
-    <script src="./vendor/leaflet.js"></script>
-    <script src="./vendor/topojson-client.min.js"></script>
     <script src="./collection.js"></script>
     <script src="./index.js"></script>
     <script>

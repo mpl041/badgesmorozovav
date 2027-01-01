@@ -15,6 +15,33 @@ $("pending-toggle").onchange = () => {
   renderMap();
 };
 const pending = (ev) => ev.location_pending === true;
+const overviewURL = $("map-poster").getAttribute("src");
+let overviewLayer, detailedLayer, loadingDetail=false, retryAfter=0;
+const nearTimeline = typeof IntersectionObserver === "undefined" ? null :
+  new IntersectionObserver(entries=>{
+    for(const {target,isIntersecting} of entries){
+      if(!isIntersecting || !target.isConnected || !target.dataset.src)continue;
+      target.src=target.dataset.src;
+      delete target.dataset.src;
+      nearTimeline.unobserve(target);
+    }
+  },{root:$("timeline-scroll"),rootMargin:"0px 100px"});
+
+function loadLibrary(name,globalName){
+  if(window[globalName])return Promise.resolve();
+  return new Promise((resolve,reject)=>{
+    const script=document.createElement("script");
+    script.onload=()=>window[globalName]?resolve():reject(Error(name));
+    script.onerror=()=>reject(Error(name));
+    script.src="./vendor/"+name;
+    document.head.append(script);
+  });
+}
+async function mapData(name){
+  const response=await fetch("./map/"+name+".json");
+  if(!response.ok)throw Error(name+": HTTP "+response.status);
+  return response.json();
+}
 
 function showDebug(text) {
   const el = $("debug-banner");
@@ -27,6 +54,7 @@ function showDebug(text) {
 document.addEventListener("error", (event) => {
   const img = event.target;
   if (!(img instanceof HTMLImageElement) || !img.hasAttribute("src") || !img.isConnected) return;
+  if(img.closest("#map")) return;
   if (img.dataset.original) {
     const original = img.dataset.original;
     delete img.dataset.original;
@@ -242,7 +270,7 @@ async function loadEvents() {
     if(typeof Collection === "undefined")throw Error("collection.js");
     ALL_EVENTS = preview
       ? await Collection.open()
-      : await Collection.published();
+      : await Collection.published(false);
     ALL_EVENTS.sort((a, b) =>
       String(a.date_start).localeCompare(String(b.date_start)),
     );
@@ -250,6 +278,17 @@ async function loadEvents() {
     renderTimeline();
     renderMap();
   } catch (err) {
+    $("timeline-scroll").replaceChildren();
+    const retry=document.createElement("button");
+    retry.type="button";retry.className="tag-filter-chip load-message";
+    retry.textContent=lang==="ru"?"Загрузить бейджики ещё раз":"Retry loading badges";
+    retry.onclick=()=>{
+      $("debug-banner").textContent="";
+      $("debug-banner").style.display="none";
+      retry.disabled=true;
+      loadEvents();
+    };
+    $("timeline-scroll").append(retry);
     showDebug(
       (lang === "ru"
         ? "Не удалось открыть коллекцию: "
@@ -258,6 +297,7 @@ async function loadEvents() {
   }
 }
 function renderTimeline() {
+  nearTimeline?.disconnect();
   const box = $("timeline-scroll");
   box.replaceChildren();
   const events = visibleEvents();
@@ -274,6 +314,8 @@ function renderTimeline() {
     return;
   }
   let lastYear = null;
+  let offset = 0;
+  const left=box.scrollLeft, right=left+box.clientWidth+50;
   events.forEach((ev) => {
     const item = document.createElement("div"),
       photos = photosOf(ev);
@@ -295,10 +337,16 @@ function renderTimeline() {
     item.appendChild(hook.firstChild);
     if (photos[0]) {
       const img = document.createElement("img");
-      img.loading = "lazy";
       img.decoding = "async";
-      if (ev.thumbnail && ev.thumbnail !== photos[0]) img.dataset.original = imgUrl(photos[0]);
-      img.src = imgUrl(ev.thumbnail || photos[0]);
+      const source=imgUrl(ev.thumbnail || photos[0]);
+      if((offset<=right && offset>=left-122)|| !nearTimeline){
+        if(!nearTimeline && offset>right)img.loading="lazy";
+        img.src=source;
+      }else{
+        img.dataset.src=source;
+        nearTimeline.observe(img);
+      }
+      if(ev.thumbnail && smallPhoto(photos[0])!==photos[0] && ev.thumbnail!==smallPhoto(photos[0]))img.dataset.original=imgUrl(smallPhoto(photos[0]));
       img.alt = evTitle(ev);
       item.appendChild(img);
     }
@@ -314,6 +362,7 @@ function renderTimeline() {
       selectedId !== null && String(ev.id) === String(selectedId),
     );
     box.appendChild(item);
+    offset+=photos.length===1?124:46;
   });
 }
 function home() {
@@ -322,9 +371,7 @@ function home() {
 }
 async function startMap() {
   try {
-    $("map").replaceChildren();
-    if (!window.L?.map) throw Error("leaflet.js");
-    if (!window.topojson?.feature) throw Error("topojson-client.min.js");
+    await loadLibrary("leaflet.js","L");
     map = L.map("map", {
       zoomSnap: 0.1,
       zoomDelta: 1,
@@ -340,6 +387,10 @@ async function startMap() {
       scrollWheelZoom: false,
     });
     home();
+    overviewLayer=L.imageOverlay(overviewURL,[[-85.05112878,-180],[85.05112878,180]],{interactive:false});
+    overviewLayer.once("load",()=>{ $("map-poster")?.remove() });
+    overviewLayer.once("error",()=>{ $("map-poster")?.remove();loadDetail(true) });
+    overviewLayer.addTo(map);
     L.control
       .attribution({ prefix: false })
       .addTo(map)
@@ -357,16 +408,23 @@ async function startMap() {
     reset.addTo(map);
     labels = L.layerGroup().addTo(map);
     flags = L.layerGroup().addTo(map);
-    map.on("moveend", renderMap);
+    map.on("moveend", () => { renderMap();loadDetail(); });
     renderMap();
-    const [world, places] = await Promise.all(
-      ["countries-50m", "cities"].map(async (file) => {
-        const r = await fetch("./map/" + file + ".json");
-        if (!r.ok) throw Error(file+".json: HTTP "+r.status);
-        return r.json();
-      }),
-    );
-    L.geoJSON(topojson.feature(world, world.objects.countries), {
+    const selected=ALL_EVENTS.find(e=>e.id===selectedId);
+    if(selected)focusOnMap(selected);
+    mapData("major").then(places=>{
+      if(!detailedLayer){cities=places;renderLabels();}
+    }).catch(err=>console.warn("City labels:",err));
+  } catch (err) {
+    showDebug((lang==="ru"?"Интерактивная карта недоступна: ":"Map controls unavailable: ")+err.message);
+  }
+}
+async function loadDetail(force=false){
+  if(!map || detailedLayer || loadingDetail || (!force && (map.getZoom()<3.2 || Date.now()<retryAfter))) return;
+  loadingDetail=true;
+  try{
+    const [world]=await Promise.all([mapData("countries-50m"),loadLibrary("topojson-client.min.js","topojson")]);
+    detailedLayer=L.geoJSON(topojson.feature(world, world.objects.countries), {
       interactive: false,
       style: {
         color: "#a2bca9",
@@ -375,15 +433,13 @@ async function startMap() {
         fillOpacity: 1,
       },
     }).addTo(map);
-    cities = places;
-    renderLabels();
+    overviewLayer.remove();
+    mapData("cities").then(places=>{cities=places;renderLabels()}).catch(err=>console.warn("City labels:",err));
   } catch (err) {
-    if(!map) $("map").textContent=lang==="ru"?"Карта недоступна. Выберите бейджик в ленте.":"Map unavailable. Select a badge on the timeline.";
-    showDebug(
-      (lang === "ru" ? "Не удалось загрузить карту: " : "Map error: ") +
-        err.message,
-    );
-  }
+    retryAfter=Date.now()+15000;
+    console.warn("Detailed map:",err);
+    if(force)showDebug(lang==="ru"?"Не удалось загрузить фон карты.":"Map background unavailable.");
+  }finally{loadingDetail=false;}
 }
 function renderLabels() {
   if (!labels) return;
@@ -517,15 +573,26 @@ function focusOnMap(ev) {
   if (p && map) map.setView(p, Math.max(5, map.getZoom()), { animate: false });
 }
 let lightboxReturnFocus = null;
-function openLightbox(src) {
+function openLightbox(src,placeholder) {
   lightboxReturnFocus = document.activeElement;
-  $("lightbox-img").src = src;
+  const target=$("lightbox-img");
+  target.dataset.requested=src;
+  if(placeholder && placeholder!==src){
+    target.src=placeholder;
+    const large=new Image();
+    large.onload=()=>{if(target.dataset.requested===src)target.src=src;};
+    large.onerror=()=>{
+      if(target.dataset.requested===src)showDebug(lang==="ru"?"Показана уменьшенная копия: оригинал недоступен.":"Showing preview: full image unavailable.");
+    };
+    large.src=src;
+  }else target.src=src;
   $("lightbox-overlay").classList.add("open");
   $("lightbox-close").focus();
 }
 function closeLightbox() {
   const wasOpen = $("lightbox-overlay").classList.contains("open");
   $("lightbox-overlay").classList.remove("open");
+  delete $("lightbox-img").dataset.requested;
   $("lightbox-img").removeAttribute("src");
   if (wasOpen && lightboxReturnFocus) lightboxReturnFocus.focus();
 }
@@ -537,19 +604,26 @@ function makeZoomable(img) {
   img.setAttribute("role", "button");
   img.addEventListener("click", (e) => {
     e.stopPropagation();
-    openLightbox(img.src);
+    openLightbox(img.dataset.full || img.src,img.src);
   });
   img.addEventListener("keydown", (e) => {
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
-      openLightbox(img.src);
+      openLightbox(img.dataset.full || img.src,img.src);
     }
   });
   return img;
 }
+function smallPhoto(path){
+  if(/^photos\/[\da-f-]{36}\/\d+\.webp$/i.test(path))return path.replace(/\.webp$/, ".small.webp");
+  return Collection.small?.(path)||path;
+}
 function appendPhoto(wrap, path) {
   const img = document.createElement("img");
-  img.src = imgUrl(path);
+  img.dataset.full=imgUrl(path);
+  img.decoding="async";
+  img.src=imgUrl(smallPhoto(path));
+  if(img.src!==new URL(img.dataset.full,location.href).href) img.dataset.original=img.dataset.full;
   wrap.appendChild(makeZoomable(img));
 }
 function renderInfoPhotos(ev) {
@@ -566,7 +640,7 @@ function renderInfoPhotos(ev) {
     view.className = "view-badge";
     view.textContent =
       lang === "ru" ? "Увеличить фото из ленты" : "Enlarge timeline photo";
-    view.onclick = () => openLightbox(imgUrl(photos[0]));
+    view.onclick = () => openLightbox(imgUrl(photos[0]),ev.thumbnail && imgUrl(ev.thumbnail));
     box.append(view);
   }
 }

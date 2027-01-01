@@ -12,12 +12,20 @@ const Collection = (() => {
       r.onsuccess = () => resolve(r.result);
       r.onerror = () => reject(r.error);
     });
-  async function published() {
-    const r = await fetch("./events.json", { cache: "no-store" });
-    if (!r.ok) throw new Error("events.json: HTTP " + r.status);
-    const data = await r.json();
-    if (!Array.isArray(data)) throw new Error("Неверный формат events.json");
-    return data;
+  async function published(fresh=true) {
+    for(let attempt=0;attempt<2;attempt++){
+      const controller=new AbortController();
+      const timeout=setTimeout(()=>controller.abort(),10000);
+      try{
+        const r=await fetch("./events.json",{signal:controller.signal,cache:(fresh||attempt)?"no-cache":"default"});
+        if(!r.ok)throw Error("events.json: HTTP "+r.status);
+        const data=await r.json();
+        if(!Array.isArray(data))throw Error("Неверный формат events.json");
+        return data;
+      }catch(err){
+        if(attempt)throw err;
+      }finally{clearTimeout(timeout);}
+    }
   }
   async function open() {
     const idb = indexedDB.open(
@@ -51,6 +59,21 @@ const Collection = (() => {
       return "";
     return "./" + path.split("/").map(encodeURIComponent).join("/");
   }
+  function small(path){
+    return /^photos\/new-[a-f0-9-]+\.[a-z0-9]+$/i.test(path) ? path.replace(/\.[^.]+$/,".small.webp") : path;
+  }
+  async function resized(image,w,h,quality){
+    const scale=Math.min(1,w/image.naturalWidth,h/image.naturalHeight);
+    const canvas=document.createElement("canvas");
+    canvas.width=Math.max(1,Math.round(image.naturalWidth*scale));
+    canvas.height=Math.max(1,Math.round(image.naturalHeight*scale));
+    const context=canvas.getContext("2d");
+    context.imageSmoothingQuality="high";
+    context.drawImage(image,0,0,canvas.width,canvas.height);
+    return new Promise((resolve,reject)=>canvas.toBlob(blob=>{
+      if(blob)resolve(blob);else reject(Error("Не удалось создать миниатюру."));
+    },"image/webp",quality));
+  }
   async function stage(file, category) {
     const ext = file.name.split(".").pop().toLowerCase(),
       talk = category === "talk";
@@ -66,20 +89,21 @@ const Collection = (() => {
           ? "Нужен PDF, PPT(X), DOC(X) или ODP."
           : "Нужен JPEG, PNG, WebP, GIF или AVIF.",
       );
+    const path=(talk?"talks/":"photos/new-")+crypto.randomUUID()+"."+ext;
     if (!talk) {
       const test = new Image(),
         temp = URL.createObjectURL(file);
       try {
         test.src = temp;
         await test.decode();
+        blobs.set(small(path), await resized(test,440,330,.76));
+        blobs.set(path+".thumb.webp", await resized(test,166,246,.7));
       } catch {
         throw new Error("Не удалось открыть изображение.");
       } finally {
         URL.revokeObjectURL(temp);
       }
     }
-    const path =
-      (talk ? "talks/" : "photos/") + crypto.randomUUID() + "." + ext;
     blobs.set(path, file);
     return path;
   }
@@ -89,6 +113,10 @@ const Collection = (() => {
         .flatMap((e) => [
           ...(e.photos || []),
           ...(e.gallery_photos || []),
+          ...(e.photos || []).map(small),
+          ...(e.gallery_photos || []).map(small),
+          ...(e.photos || []).map(path=>path+".thumb.webp"),
+          e.thumbnail,
           e.talk_file,
         ])
         .filter(Boolean),
@@ -117,8 +145,11 @@ const Collection = (() => {
   }
   async function save(payload, id) {
     const update = id !== null;
+    const first=payload.photos[0];
+    const thumb=small(first)!==first?first+".thumb.webp":small(first);
     const entry = {
       ...payload,
+      thumbnail:thumb,
       year: payload.date_start.slice(0, 4),
       id: update ? id : crypto.randomUUID(),
     };
@@ -133,7 +164,7 @@ const Collection = (() => {
                     ? e.location_pending
                     : undefined,
                 thumbnail:
-                  e.photos?.[0] === entry.photos[0] ? e.thumbnail : undefined,
+                  e.photos?.[0] === entry.photos[0] ? e.thumbnail : thumb,
               }
             : e,
         )
@@ -188,6 +219,7 @@ const Collection = (() => {
   return {
     open,
     published,
+    small,
     url,
     stage,
     save,
