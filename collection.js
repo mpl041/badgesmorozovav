@@ -128,6 +128,10 @@ const Collection = (() => {
             ? {
                 ...e,
                 ...entry,
+                location_pending:
+                  e.lat === entry.lat && e.lon === entry.lon
+                    ? e.location_pending
+                    : undefined,
                 thumbnail:
                   e.photos?.[0] === entry.photos[0] ? e.thumbnail : undefined,
               }

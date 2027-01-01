@@ -564,6 +564,17 @@
       #map .leaflet-control-attribution {
         font-size: 12px;
       }
+      #pending-option {
+        font-size: 14px;
+        color: #475569;
+        cursor: pointer;
+        line-height: 1.5;
+        margin: 0 8px;
+      }
+      #pending-option input {
+        accent-color: #2563eb;
+        vertical-align: middle;
+      }
       #lightbox-overlay {
         z-index: 10000;
       }
@@ -655,6 +666,10 @@
           <div id="timeline-wrap"><div id="timeline-scroll"></div></div>
           <div id="tag-filter-bar"></div>
           <div id="map"><div class="map-message">Загрузка карты…</div></div>
+          <label id="pending-option" hidden
+            ><input type="checkbox" id="pending-toggle" />
+            <span id="pending-label"></span
+          ></label>
         </div>
         <aside class="right-col" id="right-panel">
           <div class="info-empty" id="info-empty">

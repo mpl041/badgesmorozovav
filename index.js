@@ -9,6 +9,11 @@ let ALL_EVENTS = [],
 const preview = new URLSearchParams(location.search).get("preview") === "1";
 $("preview-note").hidden = !preview;
 const activeTagFilters = new Set();
+$("pending-toggle").onchange = () => {
+  map?.closePopup();
+  renderMap();
+};
+const pending = (ev) => ev.location_pending === true;
 
 function showDebug(text) {
   const el = $("debug-banner");
@@ -375,11 +380,25 @@ function renderLabels() {
   const busy = [],
     z = map.getZoom(),
     bounds = map.getBounds();
+  flags.eachLayer((marker) => {
+    const p = map.latLngToContainerPoint(marker.getLatLng());
+    busy.push(
+      { x: p.x - 6, y: p.y - 14, width: 42 },
+      { x: p.x - 6, y: p.y - 5, width: 42 },
+    );
+  });
   for (const [lat, lon, ru, en, min] of cities) {
     if (z < min - 0.35 || !bounds.contains([lat, lon])) continue;
     const p = map.latLngToContainerPoint([lat, lon]);
     const name = lang === "ru" ? ru : en;
     const width = name.length * 7 + 15;
+    if (
+      p.x + width > map.getSize().x ||
+      p.y < 10 ||
+      p.y > map.getSize().y - 20 ||
+      (p.x < 51 && p.y < 130)
+    )
+      continue;
     if (
       busy.some(
         (b) =>
@@ -433,12 +452,21 @@ function renderMap() {
   const zoom = map.getZoom(),
     groups = [];
   $("map").classList.toggle("zoom-close", zoom >= 7);
-  for (const ev of visibleEvents()) {
+  const entries = visibleEvents();
+  const count = entries.filter(pending).length;
+  $("pending-option").hidden = !count;
+  $("pending-label").textContent =
+    (lang === "ru"
+      ? "Показать непроверенные координаты"
+      : "Show unverified locations") +
+    " (" +
+    count +
+    ")";
+  for (const ev of entries) {
+    if (pending(ev) && !$("pending-toggle").checked) continue;
     if (!coords(ev)) continue;
     const p = map.latLngToLayerPoint(coords(ev));
-    const group = groups.find(
-      (g) => g.p.distanceTo(p) < (zoom >= 7 ? 12 : zoom >= 4 ? 32 : 17),
-    );
+    const group = groups.find((g) => g.p.distanceTo(p) < (zoom >= 7 ? 33 : 38));
     if (group) group.list.push(ev);
     else groups.push({ p, list: [ev] });
   }
@@ -467,11 +495,13 @@ function renderMap() {
     marker.getElement().setAttribute("aria-label", title);
     marker.on("click", () => groupClick(list, at));
   }
+  renderLabels();
 }
 function markSelection() {
   renderMap();
 }
 function focusOnMap(ev) {
+  if (pending(ev) && !$("pending-toggle").checked) return;
   const p = coords(ev);
   if (p && map) map.setView(p, Math.max(5, map.getZoom()), { animate: false });
 }
