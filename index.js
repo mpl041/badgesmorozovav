@@ -369,6 +369,62 @@ function home() {
   const w = $("map").clientWidth;
   map.setView([34, 19], w < 480 ? 0.6 : Math.log2(w / 256), { animate: false });
 }
+// A trackpad pinch arrives as Ctrl+wheel in Chromium/Firefox, or as a
+// relative scale in Safari. Let ordinary scrolling pass through to the page.
+function bindTrackpadZoom(view) {
+  const el = view.getContainer();
+  const opts = { passive: false, capture: true };
+  let target = view.getZoom(), last = -Infinity, frame = 0, anchor;
+  let gestureZoom = null, touchCount = 0;
+
+  function zoomAt(event, value) {
+    const point = view.mouseEventToContainerPoint(event);
+    anchor = view.getSize().contains(point) && point.x >= 0 && point.y >= 0
+      ? point : view.getSize().divideBy(2);
+    target = Math.min(view.getMaxZoom(), Math.max(view.getMinZoom(), value));
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      const level = Math.round(target * 10) / 10;
+      if (Math.abs(level - view.getZoom()) > 0.001) {
+        view.setZoomAround(anchor, level, { animate: false });
+      }
+    });
+  }
+  el.addEventListener("wheel", event => {
+    if (!event.ctrlKey || !event.deltaY) return;
+    event.preventDefault();
+    if (gestureZoom !== null || touchCount > 1) return;
+    const now = performance.now();
+    if (!frame && now - last > 180) target = view.getZoom();
+    last = now;
+    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 100 : 1;
+    const change = -event.deltaY * unit / (100 * Math.LN2);
+    zoomAt(event, target + Math.max(-1, Math.min(1, change)));
+  }, opts);
+
+  // Leaflet handles physical touchscreen gestures itself.
+  for (const type of ["touchstart", "touchend", "touchcancel"]) {
+    el.addEventListener(type, e => { touchCount = e.touches.length; },
+      { passive: true, capture: true });
+  }
+  el.addEventListener("gesturestart", event => {
+    if (touchCount > 1) return;
+    event.preventDefault();
+    gestureZoom = view.getZoom();
+  }, opts);
+  el.addEventListener("gesturechange", event => {
+    if (gestureZoom === null || !(event.scale > 0)) return;
+    event.preventDefault();
+    zoomAt(event, gestureZoom + Math.log2(event.scale));
+  }, opts);
+  function endGesture() {
+    gestureZoom = null;
+    last = -Infinity;
+  }
+  el.addEventListener("gestureend", endGesture, true);
+  window.addEventListener("blur", endGesture);
+}
 async function startMap() {
   try {
     await loadLibrary("leaflet.js","L");
@@ -385,8 +441,10 @@ async function startMap() {
       ],
       maxBoundsViscosity: 1,
       scrollWheelZoom: false,
+      touchZoom: true,
     });
     home();
+    bindTrackpadZoom(map);
     overviewLayer=L.imageOverlay(overviewURL,[[-85.05112878,-180],[85.05112878,180]],{interactive:false});
     overviewLayer.once("load",()=>{ $("map-poster")?.remove() });
     overviewLayer.once("error",()=>{ $("map-poster")?.remove();loadDetail(true) });
