@@ -7,8 +7,6 @@ let ALL_EVENTS = [],
   flags,
   labels,
   cities = [];
-const preview = new URLSearchParams(location.search).get("preview") === "1";
-$("preview-note").hidden = !preview;
 const activeTagFilters = new Set();
 $("pending-toggle").onchange = () => {
   $("group-list").close();
@@ -268,9 +266,7 @@ function ink(color) {
 async function loadEvents() {
   try {
     if(typeof Collection === "undefined")throw Error("collection.js");
-    ALL_EVENTS = preview
-      ? await Collection.open()
-      : await Collection.published(false);
+    ALL_EVENTS = await Collection.published(false);
     ALL_EVENTS.sort((a, b) =>
       String(a.date_start).localeCompare(String(b.date_start)),
     );

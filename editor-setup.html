@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; connect-src 'none'">
+  <title>Настройка пароля редактора</title>
+  <style>
+    * {box-sizing:border-box}
+    body {margin:0; background:#f5f7ff; color:#17243a; font:16px/1.5 Arial,sans-serif}
+    main {max-width:490px;background:#fff;border:1px solid #dce3ef;border-radius:16px;
+      margin:clamp(20px,10vh,110px) auto;padding:clamp(20px,5vw,34px);box-shadow:0 4px 18px #142c550d}
+    p {color:#475569;margin:8px 0 20px}
+    h1 {font-size:24px;line-height:1.2;margin:0 0 16px}
+    label {display:block;margin:16px 0 6px;font-weight:600;font-size:15px}
+    input,button,a {display:block;border:1px solid #abbcd4;border-radius:9px;padding:12px;
+      font:inherit;line-height:1.3;width:100%}
+    button,a {text-align:center;text-decoration:none;margin:22px 0 0;background:#225adb;color:#fff;border:none;cursor:pointer}
+    button:disabled {opacity:.6}
+    [role=alert] {color:#ae2424}
+    small {display:block;color:#52647a;margin-top:20px;font-size:14px}
+  </style>
+</head>
+<body>
+<main>
+  <form>
+    <h1>Пароль редактора коллекции</h1>
+    <p>Используйте отдельный пароль, не пароль от GitHub. Он останется в браузере и не попадёт в файл настроек.</p>
+    <label for="first">Пароль редактора</label>
+    <input type="password" autocomplete="new-password" minlength="10" required id="first">
+    <label for="second">Повторите пароль</label>
+    <input type="password" autocomplete="new-password" minlength="10" required id="second">
+    <div role="alert"></div>
+    <button>Создать хеш</button>
+    <small>Минимум 10 символов. Лучше использовать длинный случайный пароль. При смене пароля сначала экспортируйте старые черновики.</small>
+  </form>
+  <section hidden>
+    <h1>Хеш готов</h1>
+    <p>В файле настроек только соль, число итераций и проверочный хеш. Чтобы пароль начал действовать, нужно опубликовать этот файл в корне репозитория.</p>
+    <a download="editor-access.json">Скачать editor-access.json</a>
+  </section>
+</main>
+<script>
+  const form = document.querySelector("form");
+  const first = document.getElementById("first");
+  const second = document.getElementById("second");
+  const error = document.querySelector("[role=alert]");
+  const button = document.querySelector("button");
+  const encode = data => btoa(String.fromCharCode(...new Uint8Array(data)));
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (first.value !== second.value) {
+      error.textContent = "Пароли не совпадают.";
+      second.focus();
+      return;
+    }
+    button.disabled = true;
+    try {
+      const salt = crypto.getRandomValues(new Uint8Array(16));
+      const iterations = 600000;
+      const material = await crypto.subtle.importKey("raw", new TextEncoder().encode(first.value),
+        "PBKDF2", false, ["deriveBits"]);
+      form.reset();
+      const key = await crypto.subtle.deriveBits({
+        name:"PBKDF2", hash:"SHA-256", salt, iterations
+      }, material, 256);
+      const verifier = encode(await crypto.subtle.digest("SHA-256", key));
+      const json = JSON.stringify({ salt:encode(salt), iterations, verifier }, null, 2) + "\n";
+      const link = document.querySelector("a");
+      link.href = URL.createObjectURL(new Blob([json], { type:"application/json" }));
+      form.remove();
+      document.querySelector("section").hidden = false;
+    } catch {
+      error.textContent = "Не удалось создать хеш. Откройте страницу по HTTPS или на localhost.";
+      button.disabled = false;
+    }
+  });
+</script>
+</body>
+</html>

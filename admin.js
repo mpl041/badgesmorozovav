@@ -4,55 +4,33 @@ const $ = (id) => document.getElementById(id),
 function safeColor(value) {
   return /^#[0-9a-f]{6}$/i.test(String(value)) ? value : "#2563eb";
 }
-function fail(err) {
-  $("panel-status").textContent = err.message;
-  $("panel-status").scrollIntoView({ block: "nearest" });
+function notice(message, ok = false) {
+  const status = $("panel-status");
+  status.toggleAttribute("data-ok", ok);
+  status.textContent = message;
+  if (message) status.scrollIntoView({block:"nearest"});
 }
-function loadAll() {
+function fail(err) { notice(err.message); }
+function loadAll(message = "") {
   $("panel-block").hidden = false;
-  $("panel-status").textContent = "";
-  $("draft-info").textContent = Collection.dirty
-    ? "Есть неопубликованные изменения. Черновик доступен только в этом браузере."
-    : "Изменения сохраняются только в этом браузере. Опубликовать их может только владелец или редактор репозитория через GitHub.";
-  $("export").disabled = $("reset").disabled = !Collection.dirty;
+  $("load-info").hidden = true;
   renderEvents(Collection.events);
   renderTags(Collection.events);
+  notice(message, true);
 }
-$("export").onclick = async () => {
-  try {
-    await Collection.download();
-  } catch (err) {
-    fail(err);
-  }
-};
-$("reset").onclick = async () => {
-  if (
-    confirm(
-      "Удалить местный черновик и его новые файлы? Опубликованный сайт не изменится.",
-    )
-  ) {
-    try {
-      await Collection.clear();
-      location.reload();
-    } catch (err) {
-      fail(err);
-    }
-  }
-};
 async function deleteEvent(id, button) {
-  if (
-    !confirm(
-      "Удалить мероприятие из черновика? Опубликованные файлы сохранятся.",
-    )
-  )
-    return;
+  const item = Collection.events.find(e => e.id === id);
+  if (!item || !confirm("Удалить мероприятие «" + (item.title_ru || item.title_en) +
+    "» с сайта? Фотографии и вложения, не используемые в других карточках, будут удалены из текущей версии репозитория.")) return;
   button.disabled = true;
+  button.textContent = "Удаляю…";
   try {
     await Collection.remove(id);
-    loadAll();
+    loadAll("Мероприятие удалено. Сайт обновляется.");
   } catch (err) {
     fail(err);
     button.disabled = false;
+    button.textContent = "Удалить";
   }
 }
 function renderEvents(events) {
@@ -72,7 +50,7 @@ function renderEvents(events) {
     const photo = Array.isArray(ev.photos) ? ev.photos[0] : null;
     if (photo) {
       const img = document.createElement("img");
-      img.src = imgUrl(ev.thumbnail || photo);
+      Collection.displayPhoto(img, ev.thumbnail || photo);
       img.alt = ev.title_ru || "Бейджик";
       img.loading = "lazy";
       info.appendChild(img);
@@ -92,7 +70,7 @@ function renderEvents(events) {
     const edit = document.createElement("a");
     edit.className = "edit-btn";
     edit.textContent = "Редактировать";
-    edit.href = "./add-event.html?id=" + encodeURIComponent(ev.id);
+    edit.href = "./add-event.html?v=3&id=" + encodeURIComponent(ev.id);
     actions.appendChild(edit);
     const del = document.createElement("button");
     del.type = "button";
@@ -163,7 +141,7 @@ function renderTags(events) {
       save.textContent = "Сохраняю…";
       try {
         await Collection.rename(tag.name, newName, color.value);
-        loadAll();
+        loadAll("Теги сохранены. Сайт обновляется.");
       } catch (err) {
         fail(err);
         save.disabled = false;
@@ -175,9 +153,13 @@ function renderTags(events) {
   });
 }
 Collection.open()
-  .then(loadAll)
+  .then(() => {
+    const saved = new URLSearchParams(location.search).has("saved");
+    if (saved) history.replaceState(null, "", "./admin.html?v=3");
+    loadAll(saved ? "Мероприятие сохранено на GitHub. Сайт обновляется." : "");
+  })
   .catch((err) => {
-    $("draft-info").textContent = "Не удалось открыть редактор: " + err.message;
+    $("load-info").textContent = "Не удалось открыть редактор: " + err.message;
   });
 window.addEventListener("pageshow", (e) => {
   if (e.persisted) location.reload();

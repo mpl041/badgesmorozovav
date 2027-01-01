@@ -1,17 +1,7 @@
-// Public pages never need browser storage. Only the editor and explicit preview read drafts.
+// Only the editor imports the GitHub client. Visitors read static files from Pages.
 const Collection = (() => {
-  let db,
-    base,
-    rev,
-    events,
-    dirty = false;
-  const blobs = new Map(),
-    urls = new Map();
-  const request = (r) =>
-    new Promise((resolve, reject) => {
-      r.onsuccess = () => resolve(r.result);
-      r.onerror = () => reject(r.error);
-    });
+  let events, version, github;
+  const blobs = new Map(), urls = new Map();
   async function published(fresh=true) {
     for(let attempt=0;attempt<2;attempt++){
       const controller=new AbortController();
@@ -28,23 +18,10 @@ const Collection = (() => {
     }
   }
   async function open() {
-    const idb = indexedDB.open(
-      "badges:" + new URL(".", location.href).pathname,
-      1,
-    );
-    idb.onupgradeneeded = () => idb.result.createObjectStore("editor");
-    db = await request(idb);
-    const saved = await request(
-      db.transaction("editor").objectStore("editor").get("draft"),
-    );
-    if (!saved) {
-      events = await published();
-      base = JSON.stringify(events);
-      return events;
-    }
-    ({ base, events, rev } = saved);
-    dirty = true;
-    for (const [path, file] of saved.files) blobs.set(path, file);
+    const access = await import("./editor-access.js");
+    if (!await access.sessionKey()) throw Error("Войдите в редактор.");
+    github = await import("./editor-github.js");
+    ({events, version} = await github.readCollection());
     return events;
   }
   function url(path) {
@@ -59,8 +36,24 @@ const Collection = (() => {
       return "";
     return "./" + path.split("/").map(encodeURIComponent).join("/");
   }
-  function small(path){
+  function small(path) {
+    if (/^photos\/[a-f0-9-]{36}\/\d+\.webp$/i.test(path)) return path.replace(/\.webp$/, ".small.webp");
     return /^photos\/new-[a-f0-9-]+\.[a-z0-9]+$/i.test(path) ? path.replace(/\.[^.]+$/,".small.webp") : path;
+  }
+  function thumbnail(path) {
+    return blobs.has(path + ".thumb.webp") ? path + ".thumb.webp" : small(path);
+  }
+  // A newly committed photo can be available on GitHub before Pages finishes deploying.
+  function displayPhoto(img, path) {
+    if (github && path.startsWith("photos/new-") && !blobs.has(path)) {
+      img.addEventListener("error", async () => {
+        try {
+          const copy = await github.pendingPhoto(path);
+          if (copy) img.src = URL.createObjectURL(copy);
+        } catch { /* The next page load will use the deployed copy. */ }
+      }, {once:true});
+    }
+    img.src = url(path);
   }
   async function resized(image,w,h,quality){
     const scale=Math.min(1,w/image.naturalWidth,h/image.naturalHeight);
@@ -108,45 +101,30 @@ const Collection = (() => {
     return path;
   }
   function referenced(data) {
-    return new Set(
-      data
-        .flatMap((e) => [
-          ...(e.photos || []),
-          ...(e.gallery_photos || []),
-          ...(e.photos || []).map(small),
-          ...(e.gallery_photos || []).map(small),
-          ...(e.photos || []).map(path=>path+".thumb.webp"),
-          e.thumbnail,
-          e.talk_file,
-        ])
-        .filter(Boolean),
-    );
-  }
-  async function write(next) {
-    const paths = referenced(next || []),
-      files = [...blobs].filter(([key]) => paths.has(key));
-    const newRev = crypto.randomUUID();
-    const tx = db.transaction("editor", "readwrite"),
-      store = tx.objectStore("editor");
-    const current = await request(store.get("draft"));
-    if (current?.rev !== rev) {
-      tx.abort();
-      throw new Error("Черновик изменён в другой вкладке. Обновите страницу.");
+    const paths = new Set();
+    for (const event of data) {
+      for (const path of [...(event.photos || []), ...(event.gallery_photos || [])]) {
+        if (!path) continue;
+        paths.add(path);
+        paths.add(small(path));
+      }
+      if (event.thumbnail) paths.add(event.thumbnail);
+      if (event.talk_file) paths.add(event.talk_file);
     }
-    if (next === null) store.delete("draft");
-    else store.put({ base, events: next, rev: newRev, files }, "draft");
-    await new Promise((resolve, reject) => {
-      tx.oncomplete = resolve;
-      tx.onabort = () => reject(tx.error);
-    });
+    return paths;
+  }
+  async function write(next, message) {
+    if (!github || !version) throw Error("Войдите в редактор.");
+    const paths = referenced(next);
+    const additions = [...blobs].filter(([path]) => paths.has(path));
+    const removed = [...referenced(events)].filter(path => !paths.has(path));
+    version = await github.publish(version, next, additions, removed, message);
     events = next;
-    rev = newRev;
-    dirty = true;
   }
   async function save(payload, id) {
     const update = id !== null;
     const first=payload.photos[0];
-    const thumb=small(first)!==first?first+".thumb.webp":small(first);
+    const thumb = thumbnail(first);
     const entry = {
       ...payload,
       thumbnail:thumb,
@@ -170,9 +148,8 @@ const Collection = (() => {
         )
       : [...events, entry];
     await write(
-      next.sort((a, b) =>
-        String(a.date_start).localeCompare(String(b.date_start)),
-      ),
+      next.sort((a, b) => String(a.date_start).localeCompare(String(b.date_start))),
+      update ? "Обновить мероприятие" : "Добавить мероприятие",
     );
     return entry.id;
   }
@@ -193,45 +170,15 @@ const Collection = (() => {
           matches(t) ? { ...t, name, color } : t,
         ),
       })),
+      "Обновить тег мероприятий",
     );
   }
-  async function download() {
-    if (JSON.stringify(await published()) !== base)
-      throw new Error(
-        "Сайт изменился после создания черновика. Не заменяйте новые данные старым списком. Сверьте изменения в предпросмотре.",
-      );
-    const files = {
-      "events.json": fflate.strToU8(JSON.stringify(events, null, 2) + "\n"),
-    };
-    for (const path of referenced(events))
-      if (blobs.has(path))
-        files[path] = new Uint8Array(await blobs.get(path).arrayBuffer());
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(
-      new Blob([fflate.zipSync(files, { level: 0 })], {
-        type: "application/zip",
-      }),
-    );
-    a.download = "badges-update.zip";
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+  async function remove(id) {
+    const next = events.filter(e => e.id !== id);
+    if (next.length !== events.length - 1) throw Error("Мероприятие не найдено.");
+    await write(next, "Удалить мероприятие и неиспользуемые файлы");
   }
-  return {
-    open,
-    published,
-    small,
-    url,
-    stage,
-    save,
-    rename,
-    download,
-    get dirty() {
-      return dirty;
-    },
-    get events() {
-      return events;
-    },
-    remove: (id) => write(events.filter((e) => e.id !== id)),
-    clear: () => write(null),
+  return { open, published, small, url, stage, save, rename, remove, displayPhoto,
+    get events() { return events; }
   };
 })();

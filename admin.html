@@ -2,6 +2,8 @@
 <html lang="ru">
   <head>
     <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.github.com; img-src 'self' blob:; object-src 'none'; form-action 'none'; base-uri 'none'">
+    <meta name="referrer" content="no-referrer">
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Админ — Конференции и мероприятия</title>
     <style>
@@ -223,25 +225,20 @@
         }
       }
 
-      .draft {
+      .editor-head {
         line-height: 1.5;
         color: #475569;
         font-size: 14px;
         margin-bottom: 24px;
       }
-      .draft a {
-        color: #1e40af;
-      }
-      .draft h1 {
+      .editor-head h1 {
         color: #172554;
         font-size: 24px;
       }
-      .draft .top-actions {
-        justify-content: flex-start;
-      }
-      .draft strong {
-        color: #1e40af;
-      }
+      #panel-status:empty {display:none}
+      #panel-status[data-ok] {color:#116544}
+      #github-connect {font-size:14px}
+      #github-connect[data-ready] {background:#e6f6ef;color:#106449}
       .current-tag-chip {
         overflow-wrap: anywhere;
         max-width: 50%;
@@ -249,46 +246,20 @@
     </style>
   </head>
   <body>
-    <main id="admin-app">
-      <a class="back-link" href="./index.html">← Конференции и мероприятия</a>
-      <section class="draft">
+    <main id="admin-app" hidden>
+      <div class="top-actions">
+        <a href="./index.html" class="back-link" style="margin:0">← Конференции и мероприятия</a>
+        <button type="button" class="logout-link" id="logout">Выйти</button>
+      </div>
+      <section class="editor-head">
         <h1>Редактор коллекции</h1>
-        <p id="draft-info">Загружаю мероприятия…</p>
+        <p id="load-info" role="status">Загружаю мероприятия…</p>
         <div class="top-actions">
-          <a href="./index.html?preview=1" target="_blank" rel="noopener"
-            >Предпросмотр</a
-          >
-          <button class="logout-link" id="export" disabled>
-            Скачать изменения (.zip)
-          </button>
-          <button class="logout-link" id="reset" disabled>
-            Сбросить черновик
-          </button>
+          <a class="add-link" href="./add-event.html?v=3">+ Добавить мероприятие</a>
+          <button class="logout-link" id="github-connect" type="button">Подключить GitHub</button>
         </div>
-        <details>
-          <summary>Как опубликовать изменения</summary>
-          <p>
-            Проверьте черновик, скачайте ZIP и распакуйте его. Перетащите
-            содержимое архива, включая новые папки с файлами, в
-            <a
-              href="https://github.com/mpl041/badgesmorozovav/upload/main"
-              target="_blank"
-              rel="noopener noreferrer"
-              >окно загрузки GitHub</a
-            >. Проверьте список и подтвердите изменения в GitHub. Нужны права
-            записи в репозиторий.
-          </p>
-          <p>
-            Не загружайте сам ZIP. Удаление карточки не удаляет ранее
-            опубликованные файлы. После обновления сайта проверьте его и
-            сбросьте черновик.
-          </p>
-        </details>
       </section>
       <section id="panel-block" hidden>
-        <div class="top-actions">
-          <a class="add-link" href="./add-event.html">+ Добавить мероприятие</a>
-        </div>
         <div
           class="panel-status"
           id="panel-status"
@@ -303,8 +274,8 @@
         </section>
       </section>
     </main>
-    <script src="./vendor/fflate.js"></script>
-    <script src="./collection.js"></script>
-    <script src="./admin.js"></script>
+    <noscript>Для входа нужен JavaScript.</noscript>
+    <script src="./collection.js?v=3"></script>
+    <script type="module" src="./editor-login.js"></script>
   </body>
 </html>

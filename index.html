@@ -595,13 +595,6 @@
       #lightbox-overlay {
         z-index: 10000;
       }
-      #preview-note {
-        padding: 12px;
-        background: #fffbeb;
-        color: #854d0e;
-        text-align: center;
-        font-size: 14px;
-      }
       .badge-item.single-photo img {
         top: 20px;
         height: 162px;
@@ -658,7 +651,7 @@
           <button type="button" data-lang="ru" id="lang-ru-btn">RU</button
           ><button type="button" data-lang="en" id="lang-en-btn">EN</button>
         </div>
-        <a class="admin-link" href="./admin.html" id="admin-link-text">Админ</a>
+        <a class="admin-link" href="./admin.html?v=3" id="admin-link-text">Админ</a>
       </div>
     </header>
     <div id="debug-banner" role="status" aria-live="polite"></div>
@@ -666,10 +659,6 @@
       <header><strong id="group-heading"></strong><button id="group-close" type="button" aria-label="Закрыть / Close">×</button></header>
       <div id="group-items"></div>
     </dialog>
-    <div hidden id="preview-note">
-      Предпросмотр черновика. Изменения не опубликованы.
-      <a href="./admin.html">В редактор</a>
-    </div>
     <main id="badges-app">
       <div class="page-grid">
         <div class="left-col">
@@ -713,8 +702,8 @@
       ><img id="lightbox-img" alt="Увеличенная фотография" />
     </div>
 
-    <script src="./collection.js?v=2"></script>
-    <script src="./index.js?v=2"></script>
+    <script src="./collection.js?v=3"></script>
+    <script src="./index.js?v=3"></script>
     <script>
       if (!document.getElementById("badges-app").dataset.started) {
         const notice = document.getElementById("debug-banner");

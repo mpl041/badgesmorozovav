@@ -102,7 +102,7 @@ function renderPhotoList(list, id) {
     row.className = "photo-slot";
     if (photo.path) {
       const img = document.createElement("img");
-      img.src = imgUrl(photo.path);
+      Collection.displayPhoto(img, photo.path);
       img.alt = "Фото " + (index + 1);
       row.appendChild(img);
     }
@@ -374,11 +374,11 @@ $("event-form").addEventListener("submit", async (e) => {
   try {
     const payload = readPayload();
     validate(payload);
-    setStatus("submit-status", "Сохраняю черновик…");
+    setStatus("submit-status", "Публикую мероприятие и файлы на GitHub…");
     editingId = await Collection.save(payload, editingId);
     savedSnapshot = JSON.stringify(payload);
     busy = false;
-    location.href = "./admin.html";
+    location.replace("./admin.html?v=3&saved=1");
   } catch (err) {
     setStatus("submit-status", err.message, "error");
     busy = false;
