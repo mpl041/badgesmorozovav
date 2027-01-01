@@ -1,3 +1,4 @@
+(() => {
 "use strict";
 const $ = (id) => document.getElementById(id);
 let ALL_EVENTS = [],
@@ -10,22 +11,30 @@ const preview = new URLSearchParams(location.search).get("preview") === "1";
 $("preview-note").hidden = !preview;
 const activeTagFilters = new Set();
 $("pending-toggle").onchange = () => {
-  map?.closePopup();
+  $("group-list").close();
   renderMap();
 };
 const pending = (ev) => ev.location_pending === true;
 
 function showDebug(text) {
   const el = $("debug-banner");
+  if (el.textContent.includes(text)) return;
   el.textContent += (el.textContent ? "\n\n" : "") + text;
   el.style.display = "block";
 }
-window.addEventListener("error", (e) => {
-  if (e.message) showDebug("JS-ошибка: " + e.message);
-});
-window.addEventListener("unhandledrejection", (e) =>
-  showDebug("Ошибка: " + (e.reason?.message || String(e.reason))),
-);
+// Report failures of this collection, not unrelated scripts in a host frame.
+// Browser errors remain available in the console.
+document.addEventListener("error", (event) => {
+  const img = event.target;
+  if (!(img instanceof HTMLImageElement) || !img.hasAttribute("src") || !img.isConnected) return;
+  if (img.dataset.original) {
+    const original = img.dataset.original;
+    delete img.dataset.original;
+    img.src = original;
+    return;
+  }
+  showDebug(lang === "ru" ? "Не удалось загрузить фотографию. Обновите страницу, чтобы повторить попытку." : "Could not load a photo. Reload the page to retry.");
+}, true);
 const UI_TEXT = {
   ru: {
     siteTitle: "Конференции и мероприятия",
@@ -94,7 +103,7 @@ function evDesc(ev) {
     ""
   );
 }
-const imgUrl = Collection.url;
+const imgUrl = (path) => Collection.url(path);
 function photosOf(ev) {
   return Array.isArray(ev.photos) ? ev.photos.filter(Boolean) : [];
 }
@@ -174,7 +183,7 @@ function chronologicalNumber(id) {
   return i < 0 ? "" : i + 1;
 }
 function renderTagFilterBar() {
-  map?.closePopup();
+  $("group-list").close();
   const bar = $("tag-filter-bar");
   bar.replaceChildren();
   const all = document.createElement("button");
@@ -230,6 +239,7 @@ function ink(color) {
 }
 async function loadEvents() {
   try {
+    if(typeof Collection === "undefined")throw Error("collection.js");
     ALL_EVENTS = preview
       ? await Collection.open()
       : await Collection.published();
@@ -287,6 +297,7 @@ function renderTimeline() {
       const img = document.createElement("img");
       img.loading = "lazy";
       img.decoding = "async";
+      if (ev.thumbnail && ev.thumbnail !== photos[0]) img.dataset.original = imgUrl(photos[0]);
       img.src = imgUrl(ev.thumbnail || photos[0]);
       img.alt = evTitle(ev);
       item.appendChild(img);
@@ -312,6 +323,8 @@ function home() {
 async function startMap() {
   try {
     $("map").replaceChildren();
+    if (!window.L?.map) throw Error("leaflet.js");
+    if (!window.topojson?.feature) throw Error("topojson-client.min.js");
     map = L.map("map", {
       zoomSnap: 0.1,
       zoomDelta: 1,
@@ -344,15 +357,12 @@ async function startMap() {
     reset.addTo(map);
     labels = L.layerGroup().addTo(map);
     flags = L.layerGroup().addTo(map);
-    map.on("moveend", () => {
-      renderMap();
-      renderLabels();
-    });
+    map.on("moveend", renderMap);
     renderMap();
     const [world, places] = await Promise.all(
       ["countries-50m", "cities"].map(async (file) => {
         const r = await fetch("./map/" + file + ".json");
-        if (!r.ok) throw Error(file);
+        if (!r.ok) throw Error(file+".json: HTTP "+r.status);
         return r.json();
       }),
     );
@@ -368,6 +378,7 @@ async function startMap() {
     cities = places;
     renderLabels();
   } catch (err) {
+    if(!map) $("map").textContent=lang==="ru"?"Карта недоступна. Выберите бейджик в ленте.":"Map unavailable. Select a badge on the timeline.";
     showDebug(
       (lang === "ru" ? "Не удалось загрузить карту: " : "Map error: ") +
         err.message,
@@ -422,29 +433,29 @@ function renderLabels() {
     busy.push({ x: p.x, y: p.y, width });
   }
 }
-function groupClick(group, at) {
+const dialog = $("group-list");
+$("group-close").onclick=()=>dialog.close();
+dialog.addEventListener("click",e=>{if(e.target===dialog)dialog.close()});
+function groupClick(group) {
   if (group.length === 1) {
     selectEvent(group[0].id);
     return;
   }
-  const content = document.createElement("div");
+  const content = $("group-items");
+  content.replaceChildren();
+  $("group-heading").textContent=(lang==="ru"?"Мероприятия":"Events")+" ("+group.length+")";
   for (const ev of group) {
     const btn = document.createElement("button");
     btn.className = "group-choice";
     btn.textContent = fmtDateRange(ev) + " · " + evTitle(ev);
     btn.onclick = () => {
-      map.closePopup();
+      dialog.close();
       selectEvent(ev.id);
     };
     content.append(btn);
   }
-  L.popup({
-    maxWidth: Math.min(310, $("map").clientWidth - 70),
-    maxHeight: 185,
-  })
-    .setLatLng(at)
-    .setContent(content)
-    .openOn(map);
+  dialog.showModal();
+  content.scrollTop=0;
 }
 function renderMap() {
   if (!flags) return;
@@ -493,7 +504,7 @@ function renderMap() {
       zIndexOffset: selected ? 1200 : 0,
     }).addTo(flags);
     marker.getElement().setAttribute("aria-label", title);
-    marker.on("click", () => groupClick(list, at));
+    marker.on("click", () => groupClick(list));
   }
   renderLabels();
 }
@@ -660,5 +671,7 @@ document.addEventListener("keydown", (e) => {
   }
 });
 applyUiText();
+$("badges-app").dataset.started="yes";
 loadEvents();
 startMap();
+})();
